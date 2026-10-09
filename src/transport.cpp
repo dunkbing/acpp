@@ -491,6 +491,7 @@ namespace acp {
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -500,6 +501,22 @@ extern char** environ;
 
 namespace acp {
     namespace {
+        // close-on-exec, so a child spawned elsewhere in the host (an ssh tunnel, a
+        // pg_dump) cannot hold these open and keep the other end from seeing EOF
+        bool cloexecPipe(int fds[2]) {
+#if defined(__linux__)
+            return pipe2(fds, O_CLOEXEC) == 0;
+#else
+            // no pipe2 on macOS; POSIX_SPAWN_CLOEXEC_DEFAULT covers our own spawns
+            if (pipe(fds) != 0) {
+                return false;
+            }
+            fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+            fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+            return true;
+#endif
+        }
+
         // read fd + write fd. readLine polls with a timeout rather than blocking in
         // read(): another process holding the pipe would keep read() from returning
         // and close() would hang
@@ -671,7 +688,7 @@ namespace acp {
 
     std::pair<std::unique_ptr<Transport>, std::unique_ptr<Transport>> pipePair() {
         int a[2] = {-1, -1}, b[2] = {-1, -1};
-        if (pipe(a) != 0 || pipe(b) != 0) {
+        if (!cloexecPipe(a) || !cloexecPipe(b)) {
             for (int fd : {a[0], a[1], b[0], b[1]}) {
                 if (fd >= 0) {
                     ::close(fd);
@@ -692,7 +709,7 @@ namespace acp {
         signal(SIGPIPE, SIG_IGN); // dead agent stdin → EPIPE, not process exit
 
         int inPipe[2] = {-1, -1}, outPipe[2] = {-1, -1}, errPipe[2] = {-1, -1};
-        if (pipe(inPipe) != 0 || pipe(outPipe) != 0 || pipe(errPipe) != 0) {
+        if (!cloexecPipe(inPipe) || !cloexecPipe(outPipe) || !cloexecPipe(errPipe)) {
             for (int fd : {inPipe[0], inPipe[1], outPipe[0], outPipe[1], errPipe[0], errPipe[1]}) {
                 if (fd >= 0) {
                     ::close(fd);
@@ -743,10 +760,17 @@ namespace acp {
 
         posix_spawnattr_t attr;
         posix_spawnattr_init(&attr);
+        short flags = 0;
+#if defined(__APPLE__)
+        // only the dup2'd stdio survives: the agent must not inherit the host's
+        // other pipes and sockets. linux relies on the pipes being O_CLOEXEC
+        flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
         if (options.newProcessGroup) {
-            posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
+            flags |= POSIX_SPAWN_SETPGROUP;
             posix_spawnattr_setpgroup(&attr, 0);
         }
+        posix_spawnattr_setflags(&attr, flags);
 
         pid_t pid = -1;
         const int rc =
