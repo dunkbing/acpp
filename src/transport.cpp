@@ -496,6 +496,9 @@ namespace acp {
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 extern char** environ;
 
@@ -754,9 +757,11 @@ namespace acp {
         posix_spawn_file_actions_addclose(&actions, inPipe[1]);
         posix_spawn_file_actions_addclose(&actions, outPipe[0]);
         posix_spawn_file_actions_addclose(&actions, errPipe[0]);
+#if !(defined(__APPLE__) && TARGET_OS_IPHONE) // ios has no addchdir, and no child processes
         if (!options.cwd.empty()) {
             posix_spawn_file_actions_addchdir_np(&actions, options.cwd.c_str());
         }
+#endif
 
         posix_spawnattr_t attr;
         posix_spawnattr_init(&attr);
