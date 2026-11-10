@@ -757,7 +757,8 @@ namespace acp {
         posix_spawn_file_actions_addclose(&actions, inPipe[1]);
         posix_spawn_file_actions_addclose(&actions, outPipe[0]);
         posix_spawn_file_actions_addclose(&actions, errPipe[0]);
-#if !(defined(__APPLE__) && TARGET_OS_IPHONE) // ios has no addchdir, and no child processes
+// ios has no addchdir (and no child processes); android has it from api 34
+#if !(defined(__APPLE__) && TARGET_OS_IPHONE) && !(defined(__ANDROID__) && __ANDROID_API__ < 34)
         if (!options.cwd.empty()) {
             posix_spawn_file_actions_addchdir_np(&actions, options.cwd.c_str());
         }
