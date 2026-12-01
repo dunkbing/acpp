@@ -430,7 +430,7 @@ namespace acp {
         startup.hStdOutput = childStdout;
         startup.hStdError = childStderr;
         PROCESS_INFORMATION process{};
-        DWORD creationFlags = CREATE_UNICODE_ENVIRONMENT;
+        DWORD creationFlags = CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW; // a core has no console: a child would open its own window
         if (options.newProcessGroup) {
             creationFlags |= CREATE_NEW_PROCESS_GROUP;
         }
@@ -721,9 +721,20 @@ namespace acp {
             return {nullptr, "Failed to create pipes"};
         }
 
+        std::vector<std::string> wrapped; // glibc before 2.29 has no addchdir: a shell changes folder, then execs
+#if defined(__GLIBC__) && (__GLIBC__ == 2 && __GLIBC_MINOR__ < 29)
+        const bool shellChdir = !options.cwd.empty();
+        if (shellChdir) {
+            wrapped = {"/bin/sh", "-c", "cd \"$0\" && exec \"$@\"", options.cwd};
+            wrapped.insert(wrapped.end(), argv.begin(), argv.end());
+        }
+#else
+        const bool shellChdir = false;
+#endif
+        const std::vector<std::string>& launch = shellChdir ? wrapped : argv;
         std::vector<const char*> cargv;
-        cargv.reserve(argv.size() + 1);
-        for (const auto& a : argv) {
+        cargv.reserve(launch.size() + 1);
+        for (const auto& a : launch) {
             cargv.push_back(a.c_str());
         }
         cargv.push_back(nullptr);
@@ -758,8 +769,8 @@ namespace acp {
         posix_spawn_file_actions_addclose(&actions, outPipe[0]);
         posix_spawn_file_actions_addclose(&actions, errPipe[0]);
 // ios has no addchdir (and no child processes); android has it from api 34
-#if !(defined(__APPLE__) && TARGET_OS_IPHONE) && !(defined(__ANDROID__) && __ANDROID_API__ < 34)
-        if (!options.cwd.empty()) {
+#if !(defined(__APPLE__) && TARGET_OS_IPHONE) && !(defined(__ANDROID__) && __ANDROID_API__ < 34) && !(defined(__GLIBC__) && (__GLIBC__ == 2 && __GLIBC_MINOR__ < 29))
+        if (!options.cwd.empty() && !shellChdir) {
             posix_spawn_file_actions_addchdir_np(&actions, options.cwd.c_str());
         }
 #endif
