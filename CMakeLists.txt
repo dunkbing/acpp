@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.23)
-project(acp-cpp VERSION 0.2.0 LANGUAGES CXX)
+project(acpp VERSION 0.2.0 LANGUAGES CXX)
 
 option(ACP_BUILD_EXAMPLES "Build the example client and agent" OFF)
 option(ACP_BUILD_TESTS "Build the tests (ctest)" OFF)

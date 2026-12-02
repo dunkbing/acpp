@@ -1,4 +1,4 @@
-# acp-cpp
+# acpp
 
 A C++20 SDK for the [Agent Client Protocol](https://agentclientprotocol.com), the
 JSON-RPC protocol editors like Zed use to talk to coding agents (Claude Code,
@@ -96,7 +96,7 @@ methods you do not override answer "method not supported".
 ## Building
 
 ```cmake
-add_subdirectory(external/acp-cpp)
+add_subdirectory(external/acpp)
 target_link_libraries(myapp PRIVATE acp::acp)
 ```
 
