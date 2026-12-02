@@ -3,7 +3,8 @@
 A C++20 SDK for the [Agent Client Protocol](https://agentclientprotocol.com), the
 JSON-RPC protocol editors like Zed use to talk to coding agents (Claude Code,
 Gemini CLI, Codex, …). It follows the shape of the official
-[Rust SDK](https://github.com/agentclientprotocol/rust-sdk): typed v1 schema,
+[Rust SDK](https://github.com/agentclientprotocol/rust-sdk): typed v1 schema
+(and the v2 Preview next to it, see [Protocol v2](#protocol-v2-preview)),
 a `Client` role and an `Agent` role, transports underneath.
 
 Extracted from [DearSQL](http://github.com/dunkbing/dearsql).
@@ -54,7 +55,7 @@ struct Echo : acp::Agent {
 
     acp::InitializeResponse initialize(const acp::InitializeRequest& req) override {
         acp::InitializeResponse res;
-        res.protocolVersion = req.protocolVersion;
+        res.protocolVersion = std::min(req.protocolVersion, acp::kProtocolVersion);
         return res;
     }
     acp::NewSessionResponse newSession(const acp::NewSessionRequest&) override {
@@ -81,6 +82,38 @@ blocks the `session/cancel` notification meant to interrupt it. Throw
 `acp::RpcError` from a handler to answer with a JSON-RPC error; optional
 methods you do not override answer "method not supported".
 
+## Protocol v2 (Preview)
+
+[ACP v2](https://agentclientprotocol.com/protocol/v2/migration) is in Preview: ready to build on, not frozen. It lives next to v1 in `acp::v2` (`acp/v2/types.hpp`, `acp/v2/client.hpp`, `acp/v2/agent.hpp`); nothing about v1 changes, and a connection speaks one version, picked by `initialize`.
+
+A client opts in with `handshake()`. `Protocol::V1` (the default) sends the same v1 `initialize` as before; `Protocol::Auto` offers v2 and, when the agent picks v1 (every v1-only agent does), sends a v1 `initialize` with the full v1 capabilities, so terminal sign-in survives; `Protocol::V2` takes v2 or fails.
+
+```cpp
+struct MyClient : acp::Client, acp::v2::Client { /* both sessionUpdate and requestPermission */ };
+
+MyClient client;
+auto [conn, err] = acp::ClientConnection::spawn(client, client, {"claude-agent-acp"});
+acp::Handshake hs{.protocol = acp::Protocol::Auto, .info = {"myapp", "", "1.0", {}}};
+hs.capabilities.authTerminal = true;
+const auto init = conn->handshake(hs).get();
+if (conn->protocolVersion() == 2) {
+    auto session = acp::v2::NewSessionResponse::fromJson(
+        conn->newSession(acp::v2::NewSessionRequest{.cwd = "/work"}).get().result);
+    // answers once the message is inserted; the turn ends with an idle state_update
+    conn->prompt(acp::v2::PromptRequest{session.sessionId, acp::json::array({acp::textBlock("hi")})});
+}
+```
+
+A v1-only agent may refuse the second `initialize` (the spec allows it); the handshake then answers `acp::v2::ErrorCode::ReconnectWithV1`, and the host starts over on a new connection with `Protocol::V1`.
+
+An agent serves v2 with `AgentConnection(v1Agent, v2Agent, transport)` (the client's `protocolVersion` picks: 2 or more → v2, lower → v1) or `AgentConnection(v2Agent, transport)` (a v1 client gets `-32022` with `supported: [2]`). Before `initialize`, these connections answer anything else with `-32600`.
+
+What v2 changes for a host, in short: `session/prompt` answers with a `messageId` at insertion and the turn's end is a `state_update` (`idle` + `stopReason`, `error` for failures); `session/load` is `session/resume` with `replayFrom` (ended by `replay_complete`); `authenticate` is `auth/login`; modes are config options (`configId`, `groupId`, typed `set_config_option`); `tool_call` is gone (the first `tool_call_update` creates one); permission requests carry `title` and a `tool_call` or `command` subject, and the agent can withdraw one with `$/cancel_request`; `fs/*` and `terminal/*` are gone (client tools go to the agent as MCP servers, which need a `type`).
+
+Where v2 tells omitted, `null` and a value apart (whole-message upserts, tool call updates, `usage_update.cost`, session info, top-level `_meta` patches), the field is `acp::v2::Field` (`std::optional<json>`: `nullopt` omitted, `null` cleared). Kept as raw `json`, not typed: diffs (`changes`, `patch`), terminal updates, background work, subagent and session messages, compaction, elicitation schemas, system prompts, and any unknown variant (kept as sent, so it round-trips).
+
+Not done yet: the Preview's draft-only parts (`session/fork`, `providers`, prompt suggestions, ...), the remote HTTP/WebSocket transport, steering (v2 leaves steering vs queueing to the agent for now), and strict rejection of malformed payloads with known discriminators. Shared leaf types whose wire shape did not change (`PlanEntry`, `PermissionOption`, `SessionInfo`, elicitation) are v1's, aliased into `acp::v2`; split them if the Preview moves them.
+
 ## What is in the box
 
 | Header | Contents |
@@ -92,6 +125,7 @@ methods you do not override answer "method not supported".
 | `acp/jsonrpc.hpp` | `Endpoint`: JSON-RPC 2.0 over a `Transport`, shared by both roles. Notifications inline and in order, requests on their own threads |
 | `acp/transport.hpp` | `Transport` interface; `ProcessTransport::spawn` (child process: env, cwd, process group / Job Object, stderr), `stdioTransport()` (this process), `pipePair()` (in-process) |
 | `acp/log.hpp` | `setLogger` — silent by default |
+| `acp/v2/*.hpp` | the v2 Preview: `acp::v2` types, `v2::Client`, `v2::Agent`; `ClientConnection::handshake()` and `AgentConnection` pick the version per connection |
 
 ## Building
 
@@ -109,9 +143,10 @@ Dependencies: [nlohmann_json](https://github.com/nlohmann/json) and threads. Not
   acp-chat ./acp-echo-agent
   ```
 
-- `-DACP_BUILD_TESTS=ON` builds the tests for `ctest`: schema round trips, and a
+- `-DACP_BUILD_TESTS=ON` builds the tests for `ctest`: schema round trips, a
   client and agent talking in one process over `pipePair()` and across a real
-  child process.
+  child process, the v2 types checked against the pinned v2 schema
+  (`tests/schema/v2`), and version negotiation and a v2 session end to end.
 
 ## What the host supplies
 
@@ -126,7 +161,7 @@ DearSQL keeps all of that in its own `src/ai/acp_agents.cpp` and `src/ai/acp_reg
 
 ## Compared with the Rust SDK
 
-Same boundary, same roles, same schema. Not here: the draft protocol v2, the
+Same boundary, same roles, same schema. Not here: v2's draft-only parts, the
 HTTP/WebSocket transport crate, the MCP server module, the conductor and proxy
 chains, derive macros, WebAssembly. A proxy in C++ is an `Agent` that owns a
 `ClientConnection`.

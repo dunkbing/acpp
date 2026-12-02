@@ -4,6 +4,7 @@
 //   acp-chat ./acp-echo-agent
 #include <acp/agent.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -18,7 +19,8 @@ namespace {
 
         acp::InitializeResponse initialize(const acp::InitializeRequest& req) override {
             acp::InitializeResponse res;
-            res.protocolVersion = req.protocolVersion;
+            // v1 only: a newer offer gets the highest version it speaks
+            res.protocolVersion = std::min(req.protocolVersion, acp::kProtocolVersion);
             res.agentInfo.name = "acp-echo-agent";
             res.agentInfo.version = "0.1";
             if (std::getenv("ECHO_STEERING")) { // like claude-agent-acp: a follow-up can be injected into a running turn

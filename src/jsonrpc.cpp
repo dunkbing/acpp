@@ -51,7 +51,7 @@ namespace acp {
     }
 
     std::future<Response> Endpoint::request(const std::string& method, json params,
-                                            ResponseCallback callback) {
+                                            ResponseCallback callback, json* idOut) {
         std::promise<Response> promise;
         std::future<Response> future = promise.get_future();
         long long id = 0;
@@ -59,6 +59,9 @@ namespace acp {
             std::lock_guard lock(pendingMutex_);
             id = nextId_++;
             pending_[id] = Pending{std::move(promise), std::move(callback)};
+        }
+        if (idOut) {
+            *idOut = id;
         }
         if (!isOpen()) {
             failPending("connection is not open");

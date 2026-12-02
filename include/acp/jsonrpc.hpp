@@ -45,8 +45,9 @@ namespace acp {
         void close();
         [[nodiscard]] bool isOpen() const;
 
+        // idOut: the request's id, for $/cancel_request
         std::future<Response> request(const std::string& method, json params,
-                                      ResponseCallback callback = nullptr);
+                                      ResponseCallback callback = nullptr, json* idOut = nullptr);
         void notify(const std::string& method, json params);
         void respond(const json& id, json result);
         void respondError(const json& id, const RpcError& error);
