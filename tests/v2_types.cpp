@@ -57,6 +57,21 @@ namespace {
             if (s.is_boolean()) {
                 return s.get<bool>();
             }
+            // a schema with no constraints ({} plus annotations, e.g. rawInput) takes anything
+            bool constrained = false;
+            for (const char* k : {"$ref", "type", "const", "enum", "required", "properties",
+                                  "items", "allOf", "anyOf", "oneOf", "not", "if",
+                                  "additionalProperties", "unevaluatedProperties", "propertyNames"}) {
+                constrained = constrained || s.contains(k);
+            }
+            if (!constrained) {
+                if (v.is_object()) {
+                    for (const auto& [key, _] : v.items()) {
+                        seen.insert(key);
+                    }
+                }
+                return true;
+            }
             if (s.contains("$ref")) {
                 const std::string ref = s["$ref"];
                 if (!eval(v, defs_.at(ref.substr(ref.rfind('/') + 1)), path, false, seen, err)) {
@@ -481,6 +496,7 @@ namespace {
                     {"title", "Edit main.cpp"},
                     {"kind", "edit"},
                     {"status", "paused"},
+                    {"rawInput", {{"path", "/w/main.cpp"}, {"edits", json::array({{{"old", "a"}}})}}},
                     {"rawOutput", nullptr},
                     {"capabilities", {{"cancel", json::object()}}},
                     {"_meta", {{"a", nullptr}}},

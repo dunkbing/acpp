@@ -132,6 +132,11 @@ namespace acp {
                 return;
             }
             if (autoFallback && fallsBackToV1(r)) {
+                if (!r.ok() && r.error->code == ErrorCode::InvalidParams) {
+                    // from a v2 agent this would mean the offer itself is malformed
+                    log(LogLevel::Warn, "v2 initialize refused as invalid params (" +
+                                            r.error->describe() + "), trying v1");
+                }
                 sendV1(true);
                 return;
             }

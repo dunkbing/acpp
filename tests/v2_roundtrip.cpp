@@ -8,14 +8,17 @@
 #include <acp/agent.hpp>
 #include <acp/connection.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace v2 = acp::v2;
@@ -29,11 +32,15 @@ namespace {
         acp::AgentConnection* conn = nullptr;
         bool rejectRepeat = false;
         int answer = 0; // non-zero: the version to claim, whatever was asked
+        std::optional<acp::RpcError> refuseOffer; // thrown at a version-2 initialize
         std::mutex mutex;
         std::vector<acp::InitializeRequest> inits;
 
         acp::InitializeResponse initialize(const acp::InitializeRequest& req) override {
             std::lock_guard lock(mutex);
+            if (refuseOffer && req.protocolVersion >= 2) {
+                throw *refuseOffer;
+            }
             if (rejectRepeat && !inits.empty()) {
                 throw acp::RpcError{acp::ErrorCode::InvalidRequest, "already initialized", json()};
             }
@@ -420,6 +427,36 @@ namespace {
         std::puts("fallback to v1: ok");
     }
 
+    // the v2 offer answered with an error rather than a v1 pick
+    void offerRefused() {
+        const auto run = [](acp::RpcError refusal, bool expectV1) {
+            auto [agentSide, clientSide] = acp::pipePair();
+            V1Agent a1;
+            a1.refuseOffer = refusal;
+            TestClient client;
+            acp::AgentConnection agentConn(a1, std::move(agentSide));
+            acp::ClientConnection conn(client, client, std::move(clientSide));
+            const auto init = conn.handshake(handshakeWith(acp::Protocol::Auto)).get();
+            if (expectV1) {
+                assert(init.ok() && conn.protocolVersion() == 1);
+                assert(a1.inits.size() == 1 && a1.inits[0].clientCapabilities.authTerminal);
+            } else {
+                assert(!init.ok() && init.error->code == refusal.code && conn.protocolVersion() == 0);
+                assert(a1.inits.empty());
+            }
+            conn.stop();
+            agentConn.close();
+        };
+        // a strict v1 agent that cannot read v2 params
+        run({acp::ErrorCode::InvalidParams, "bad params", json()}, true);
+        // -32022 that lists v1, or lists nothing
+        run(v2::unsupportedProtocolVersion(2, {1}), true);
+        run({v2::ErrorCode::UnsupportedProtocolVersion, "unsupported", json()}, true);
+        // -32022 without v1: nothing to fall back to
+        run(v2::unsupportedProtocolVersion(2, {3}), false);
+        std::puts("offer refused: ok");
+    }
+
     void v1RefusesRepeat() {
         auto [agentSide, clientSide] = acp::pipePair();
         V1Agent a1;
@@ -538,6 +575,7 @@ namespace {
 int main(int argc, char** argv) {
     v2Session();
     fallbackToV1();
+    offerRefused();
     v1RefusesRepeat();
     defaultStaysV1();
     v2OnlyRefusesV1();
