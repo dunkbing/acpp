@@ -1,0 +1,1 @@
+`schema.json` is the ACP v2 (Preview) schema from https://github.com/agentclientprotocol/agent-client-protocol/blob/96d752a3d0bd0ecee3b05765d692c2a7ec40c3ee/schema/v2/schema.json, pinned so the tests do not move when the Preview does. `v2_types_test` checks the SDK's wire output against it.

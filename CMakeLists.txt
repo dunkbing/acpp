@@ -16,6 +16,7 @@ add_library(acp STATIC
     src/log.cpp
     src/transport.cpp
     src/types.cpp
+    src/v2/types.cpp
 )
 add_library(acp::acp ALIAS acp)
 target_compile_features(acp PUBLIC cxx_std_20)
@@ -39,4 +40,7 @@ if(ACP_BUILD_TESTS)
     add_executable(acp-roundtrip-test tests/roundtrip.cpp)
     target_link_libraries(acp-roundtrip-test PRIVATE acp::acp)
     add_test(NAME acp-roundtrip COMMAND acp-roundtrip-test $<TARGET_FILE:acp-echo-agent>)
+    add_executable(acp-v2-types-test tests/v2_types.cpp)
+    target_link_libraries(acp-v2-types-test PRIVATE acp::acp)
+    add_test(NAME acp-v2-types COMMAND acp-v2-types-test ${CMAKE_CURRENT_SOURCE_DIR}/tests/schema/v2/schema.json)
 endif()
