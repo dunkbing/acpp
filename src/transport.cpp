@@ -528,8 +528,12 @@ namespace acp {
             FdTransport(int in, int out, bool own) : in_(in), out_(out), own_(own) {}
             ~FdTransport() override {
                 FdTransport::close();
+                closeIn(); // no reader ever saw the close; it has been joined by now
             }
 
+            // in_ belongs to the reader thread: close() only flags it and the reader
+            // closes it on its way out. closing it under a blocked poll/read would race,
+            // and the fd number could be reused under the reader
             bool readLine(std::string& line) override {
                 char chunk[8192];
                 while (!closed_) {
@@ -553,6 +557,7 @@ namespace acp {
                     }
                     lines_.append(chunk, static_cast<size_t>(n));
                 }
+                closeIn();
                 return false;
             }
 
@@ -581,16 +586,13 @@ namespace acp {
                 if (closed_.exchange(true)) {
                     return;
                 }
+                // writers hold the same lock, so out_ can go now (the peer sees EOF);
+                // the reader stops within one poll and closes in_ itself
                 std::lock_guard lock(writeMutex_);
-                if (own_) {
-                    if (in_ >= 0) {
-                        ::close(in_);
-                    }
-                    if (out_ >= 0) {
-                        ::close(out_);
-                    }
+                if (own_ && out_ >= 0) {
+                    ::close(out_);
                 }
-                in_ = out_ = -1;
+                out_ = -1;
             }
 
             bool isOpen() const override {
@@ -598,6 +600,14 @@ namespace acp {
             }
 
         protected:
+            // reader thread only (or the destructor, after the reader is joined)
+            void closeIn() {
+                if (own_ && in_ >= 0) {
+                    ::close(in_);
+                }
+                in_ = -1;
+            }
+
             int in_ = -1;
             int out_ = -1;
             bool own_ = true;
